@@ -178,3 +178,54 @@ dialog{position:fixed;inset:0;margin:auto;border:0;border-radius:7px;color:#3339
   .query-panel .search-actions { border:0; padding:6px 0 0 }
   .workspace > .list-panel { padding:6px 10px 12px }
 }
+
+.workspace > .trace-screen {padding:25px 20px 20px;min-height:calc(100% - 1px)}
+.trace-screen > .trace-query {display:flex;flex-wrap:nowrap;margin:0 0 22px;padding:0 0 13px;border-bottom:1px solid #e5e6eb;align-items:flex-start}
+.trace-screen > .trace-query .query-field {width:calc((100% - 106px) / 3);min-width:195px;gap:15px}
+.trace-screen > .trace-query .query-label {font-size:14px;text-align:left;white-space:nowrap}
+.trace-screen > .trace-query input,.trace-result .query-field input {min-width:0;background:#f2f3f5;border:1px solid transparent;border-radius:2px}
+.trace-screen > .trace-query .btn {margin-left:auto;width:85px;height:32px;position:relative;border-radius:2px;font-size:14px}
+.trace-screen .trace-fields {grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 15px;margin:0 0 20px}
+.trace-fields > div {min-height:32px;padding:4px 0;align-items:flex-start}
+.trace-fields dt {min-width:65px;flex:none}
+.trace-screen .trace-result .trace-fields {grid-template-columns:repeat(3,minmax(0,1fr))}
+.trace-screen .trace-tabs {min-height:40px;gap:32px;padding:0 16px;align-items:stretch}
+.trace-screen .trace-tabs button {padding:0;color:#4e5969}
+.trace-screen .trace-tabs button.active {color:#165dff}
+.trace-result {padding-top:16px}
+.trace-detail-modal {width:min(1000px,90vw);max-width:94vw;padding:16px 24px}
+.trace-detail-modal h2 {text-align:center;font-size:16px;font-weight:500}
+.trace-detail-modal pre {white-space:pre-wrap;overflow-wrap:anywhere;min-height:260px;max-height:55vh;overflow:auto;border:1px solid var(--stroke);padding:16px}
+.trace-detail-modal .trace-scroll {max-height:56vh;overflow:auto}
+.trace-detail-modal .data-table {min-width:620px}
+.shipping-view .detail-fields {border-bottom:1px solid var(--stroke);padding-bottom:16px}
+.shipping-query {display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:6px 0 12px}
+.shipping-query .query-field {grid-template-columns:auto minmax(120px,240px)}
+.shipping-query input {height:32px;background:#f2f3f5;border-color:transparent;border-radius:2px}
+.shipping-view .detail-table .data-table th:first-child {width:80px}
+.shipping-view .table-area {max-height:min(60vh,700px);border:1px solid var(--stroke)}
+.material-info {display:flex;align-items:center;gap:12px;min-height:61px;padding:8px 20px;margin:0 0 10px;background:#e8edff;color:#1d2129;font-size:12px}
+.material-info strong {display:block;color:#314d98;font-size:14px;margin-bottom:2px}
+.material-info .btn {background:transparent;border:0;margin-left:auto;font-size:14px;color:#383961}
+.workspace[data-page="产品管理/产品列表"] .detail-pager:has(.page-no:first-of-type:disabled):has(.page-no:last-of-type:disabled) {display:none}
+.list-panel.batch-list .toolrow {align-items:flex-end;padding:10px 0 0;min-height:55px}
+.batch-list .toolrow .pager {margin-left:auto;padding:0;min-height:32px}
+.batch-list .pager select {width:67px}
+.batch-list .tool-list .btn,.batch-list .data-table td.actions .rowlink {background:#f2f3f5;color:#4e5969;border-color:transparent}
+.batch-list .selected-detail {border:0;margin:0}
+.batch-list .selected-detail .record-detail-body {padding:0}
+.batch-list .pickcell input[type="radio"] {width:14px;height:14px;accent-color:var(--brand)}
+.workspace[data-page="生产管理/生产批次"] .query-field {grid-template-columns:92px minmax(0,1fr)}
+.workspace .ledger-summary {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;padding:16px 20px 0}
+.ledger-stat {border:1px solid var(--stroke);border-radius:4px;padding:12px 16px;min-width:0}
+.ledger-stat :is(span,strong,small) {display:block}
+.ledger-stat strong {font-size:22px;color:#1d2129;line-height:1.5}
+.ledger-stat small {color:#86909c;font-size:12px}
+.ledger-modes {display:flex;gap:0;padding:2px;border-radius:3px;background:#f2f3f5;margin-right:auto}
+.ledger-modes label {position:relative;padding:4px 15px;cursor:pointer}
+.ledger-modes label.active {color:#383961;background:white;box-shadow:0 0 3px #0002}
+.ledger-modes label:focus-within {outline:2px solid #5d5fa2}
+.ledger-modes input {position:absolute;opacity:0;width:1px;height:1px}
+@media(max-width:1000px){.workspace .ledger-summary {grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}}
+@media(max-width:900px){.trace-screen .trace-fields,.trace-screen .trace-result .trace-fields {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.trace-screen .trace-fields,.trace-screen .trace-result .trace-fields {grid-template-columns:1fr}}

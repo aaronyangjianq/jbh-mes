@@ -1,0 +1,9 @@
+private-output/
+captures/
+dist-private/
+*.xlsx
+*.xls
+*.csv
+snapshot*.json
+snapshot*.js
+__pycache__/

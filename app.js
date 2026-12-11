@@ -44,8 +44,8 @@
       const entry=Object.hasOwn(raw,key)?[key,raw[key]]:supplied.find(([k,v])=>!used.has(k)&&norm(v.group||k.split('/')[0])===norm(g.group)&&norm(v.title||k.split('/').pop())===norm(s.title));
       if(entry)used.add(entry[0]);register(g.group,s.title,key,s,entry?.[1]);
     }
-    for(const [k,p] of supplied)if(!used.has(k))register(p.group||k.split('/')[0],p.title||k.split('/').at(-1),k,{},p);
-    pages=next;groups=sections;records=raw;snapshotCount=supplied.length;states=new Map();changes=[];
+    for(const [k,p] of supplied)if(!used.has(k)&&k!=='主页/主页')register(p.group||k.split('/')[0],p.title||k.split('/').at(-1),k,{},p);
+    pages=next;groups=sections;records=raw;snapshotCount=supplied.filter(([key])=>key!=='主页/主页').length;states=new Map();changes=[];
   }
   function tablesFor(p){
     const sections=arr(p.schema.sections),out=arr(p.record?.tables).map((t,i)=>{
@@ -99,7 +99,33 @@
     const h=node('div','page-heading');h.append(node('h1','page-name',p.record?.pageTitle||p.title));main.append(h);
     const s=state(p);filters(p,s);panels(p,s);grid(p,s);
   }
-  function showInfo(){const box=node('div');box.append(node('p','','已载入 '+snapshotCount+' 个页面，目录共 '+pages.size+' 页。'));const list=node('ul','draftlist');for(const [g,items] of groups){const li=node('li');li.append(node('strong','',g),node('span','grow'),node('span','menu-count','已采 '+items.filter(p=>p.record).length+' / '+items.length+' 页'));list.append(li);}box.append(list);show('快照信息',box,[button('载入本地 JSON','btn primary',()=>file.click())]);}
+  function downloadLocal(filename, content, mime) {
+    const url = URL.createObjectURL(new Blob([content], {type:mime}));
+    const link = document.createElement('a');
+    link.href = url; link.download = filename; document.body.append(link); link.click(); link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  function downloadSnapshot() {
+    downloadLocal('国内MES-正式页面快照.json', JSON.stringify({schemaVersion:1,pages:records}), 'application/json');
+  }
+  function downloadManifest() {
+    const rows=[['模块','页面','核验日期','数据范围','正式总数（同次查询）','已采主表行','其他表行','备注']];
+    for(const g of catalog)for(const entry of g.pages){
+      const page=records[entry.path]||{}, ts=arr(page.tables);
+      const dates=str(page.capturedAt).slice(0,10);
+      rows.push([g.group,entry.title,dates,page.coverageStatus||page.queryDescription||'',page.total??'',ts[0]?.rows?.length||0,ts.slice(1).reduce((n,t)=>n+arr(t.rows).length,0),page.notes||'']);
+    }
+    const quote=v=>{let x=String(v??'');if(/^[=+@\-\t\r]/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"';};
+    downloadLocal('国内MES-逐页采集清单.csv','\ufeff'+rows.map(r=>r.map(quote).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+  }
+  function downloadStandalone() {
+    const copy=document.documentElement.cloneNode(true);
+    for(const selector of ['#app','#dialog','#notice'])copy.querySelector(selector)?.replaceChildren();
+    copy.querySelector('#dialog')?.removeAttribute('open');
+    const rootCopy=copy.querySelector('#app'); if(rootCopy)rootCopy.className='';
+    downloadLocal('国内MES-正式数据仿真.html','<!doctype html>\n'+copy.outerHTML,'text/html;charset=utf-8');
+  }
+  function showInfo(){const box=node('div');box.append(node('p','','已载入 '+snapshotCount+' 个页面，目录共 '+pages.size+' 页。'));const list=node('ul','draftlist');for(const [g,items] of groups){const li=node('li');li.append(node('strong','',g),node('span','grow'),node('span','menu-count','已采 '+items.filter(p=>p.record).length+' / '+items.length+' 页'));list.append(li);}box.append(list);const buttons=[button('载入本地 JSON','btn primary',()=>file.click())];if(snapshotCount)buttons.push(button('原始数据 JSON','btn',downloadSnapshot),button('逐页采集清单','btn',downloadManifest));if(document.querySelector('script[data-mes-embedded]'))buttons.push(button('保存离线 HTML','btn',downloadStandalone));show('快照信息',box,buttons);}
 
 
   function specs(p){

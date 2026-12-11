@@ -124,6 +124,8 @@ def build(src, out):
     by_path = {}
     for f in sorted(src.glob("*.json")):
         data = json.loads(f.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict) or "pages" not in data:
+            continue
         for name, p in data["pages"].items():
             if not isinstance(p, dict):
                 raise ValueError(f"{f.name}: invalid page {name}")
@@ -153,7 +155,7 @@ def build(src, out):
     index = (ROOT / "index.html").read_text(encoding="utf-8")
     if "<!-- MES_SNAPSHOT -->" not in index:
         raise ValueError("HTML 模板缺少快照插入位置")
-    index = index.replace("<!-- MES_SNAPSHOT -->", "<script>window.MES_SNAPSHOT=" + json_for_script(output) + ";</script>")
+    index = index.replace("<!-- MES_SNAPSHOT -->", "<script data-mes-embedded>window.MES_SNAPSHOT=" + json_for_script(output) + ";</script>")
     for name in re.findall(r'<script src="([\w.-]+\.js)"></script>', index):
         code = (ROOT / name).read_text(encoding="utf-8")
         index = index.replace(f'<script src="{name}"></script>', "<script>" + code.replace("</script", "<\\/script") + "</script>")

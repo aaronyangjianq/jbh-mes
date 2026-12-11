@@ -4,7 +4,8 @@ dist-private/
 *.xlsx
 *.xls
 *.csv
+*.sqlite*
 snapshot*.json
 snapshot*.js
+国内MES-*
 __pycache__/
-

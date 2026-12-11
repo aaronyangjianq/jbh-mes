@@ -15,3 +15,7 @@ python tools/package_snapshot.py --input path/to/captures --output path/to/priva
 输入文件为 UTF-8 JSON。每份的 `pages` 对象以“模块/菜单”为键，主表和子表位于 `tables` 数组。保存日期、查询范围、正式结果数和实际覆盖情况。分段列表带 `pageNumber`、`pageSize`、`queryKey` 时可在相同查询下按页合并。生成的 HTML、JSON、CSV 和 ZIP 放在代码仓库之外。
 
 公开仓库存放界面与字段目录。正式订单、SN、测试结果及其他业务行由持有人在本机载入。
+
+## 从已打开的页面采集
+
+[Python 只读分页采集说明](tools/README-capture.md)介绍如何从已筛好的单张 Arco 主表逐页保存 JSON 并续采。此脚本不适用于虚拟滚动表。正式库中的大表按查询范围核对条数，采集清单记录取得的主表行数。

@@ -141,6 +141,14 @@
       out.push({label,options,hint,range,initial:Array.isArray(d.value)?d.value.join('~'):str(d.value)});
     }return out;
   }
+  function bindSearch(form,apply){
+    form.onsubmit=e=>{e.preventDefault();apply();};
+    form.onkeydown=e=>{
+      if(e.key==='Enter'&&!e.isComposing&&e.target instanceof HTMLInputElement){
+        e.preventDefault();apply();
+      }
+    };
+  }
   function filters(p,s){
     const defs=specs(p);if(!defs.length)return;const form=node('form','panel panel-inner query-panel'),layout=node('div','query-grid'),reads=[];
     for(const [i,d] of defs.entries()){
@@ -158,11 +166,14 @@
       }layout.append(wrap);
     }
     const actions=node('div','search-actions'),lookupBtn=names(p.record?.buttons).find(n=>/^(搜索|查询|查找)$/.test(n))||'查询';
-    actions.append(button(lookupBtn,'btn primary',()=>form.requestSubmit()),button('重置','btn',()=>{s.draft=[];s.criteria=[];s.search='';s.selected=null;s.page=1;render();}));layout.append(actions);form.append(layout);main.append(form);
-    form.onsubmit=e=>{e.preventDefault();const values=reads.map(f=>f());if(values.some(v=>v.range&&v.end&&v.value>v.end)){tip('请核对开始和结束日期');return;}
+    actions.append(button(lookupBtn,'btn primary',applyFilters),button('重置','btn',()=>{s.draft=[];s.criteria=[];s.search='';s.selected=null;s.page=1;render();}));layout.append(actions);form.append(layout);main.append(form);
+    bindSearch(form,applyFilters);
+    function applyFilters(){
+      if(!form.reportValidity())return;
+      const values=reads.map(f=>f());if(values.some(v=>v.range&&v.end&&v.value>v.end)){tip('请核对开始和结束日期');return;}
       s.draft=values;s.criteria=values.filter(v=>v.value||v.end);s.page=1;s.search='';s.selected=null;
       if(p.schema.kind==='trace'||p.schema.kind==='form'||p.title.includes('扫码')){related(s.criteria.find(v=>v.value)?.value||'');return;}render();
-    };
+    }
   }
   function panels(p,s){
     const r=p.record,meta=uniq([r?.queryDescription,r?.scopeYear?str(r.scopeYear)+' 年':'',r?.coverageStatus].map(str));
@@ -212,7 +223,7 @@
     bar.append(tools,node('span','capture-meta',p.record?'本地快照 '+str(p.record.capturedAt):'本页尚未采集'));box.append(bar);
     if(!t){if(!p.record)box.append(empty('本页尚未采集','载入快照后可以查看已收录的内容。'));else if(!arr(p.record.text).length&&!arr(p.record.panels).length)box.append(empty('本页未收录业务记录'));return;}
     if(s.tables.length>1){const strip=node('div','surface-tabs');s.tables.forEach((t,i)=>strip.append(button(t.title,i===s.table?'active':'',()=>{s.table=i;s.selected=null;s.page=1;s.search='';s.criteria=[];s.draft=[];render();})));box.append(strip);}
-    const sub=node('div','toolrow'),find=node('form','tool-list'),q=textInput(s.search,'在已收录记录中查找');q.type='search';q.setAttribute('aria-label','在已收录记录中查找');const run=()=>{s.search=q.value.trim();s.selected=null;s.page=1;render();};find.onsubmit=e=>{e.preventDefault();run();};q.onsearch=run;
+    const sub=node('div','toolrow'),find=node('form','tool-list'),q=textInput(s.search,'在已收录记录中查找');q.type='search';q.setAttribute('aria-label','在已收录记录中查找');const run=()=>{s.search=q.value.trim();s.selected=null;s.page=1;render();};bindSearch(find,run);q.onsearch=run;
     find.append(q,button('查找','btn tiny',run));sub.append(find);if(!labels.some(n=>/列设置|自定义列|显示列/.test(n)))sub.append(button('列设置','btn tiny',()=>columns(p,s)));box.append(sub);
     const all=rows(s),hits=filtered(s,t,all),count=Math.max(1,Math.ceil(hits.length/s.limit));s.page=Math.max(1,Math.min(count,s.page));
     const hide=s.hidden.get(s.table)||new Set(),visible=t.cols.flatMap((c,i)=>c&&c!=='操作'&&!hide.has(i)?[i]:[]);
@@ -259,12 +270,12 @@
     show(title+' · '+p.title,box,ids.slice(0,3).map(id=>button('关联 '+id,'btn tiny',()=>related(id))));
   }
   function related(initial){
-    const b=node('div'),f=node('form','inline-actions'),x=textInput(initial,'输入完整单号、批次或条码'),results=node('div','hitlist'),msg=node('p','tip');f.append(x,button('查找','btn primary',()=>f.requestSubmit()));b.append(f,msg,results);
+    const b=node('div'),f=node('form','inline-actions'),x=textInput(initial,'输入完整单号、批次或条码'),results=node('div','hitlist'),msg=node('p','tip');b.append(f,msg,results);
     const search=()=>{results.replaceChildren();const q=x.value.trim().toLowerCase();if(!q){msg.textContent='输入完整字段值，查询已收录页面。';return;}let count=0;
       for(const p of pages.values()){if(!p.record)continue;const s=state(p);s.tables.forEach((t,j)=>{t.rows.forEach((row,i)=>{const cells=rowCells(t,row),col=cells.findIndex((v,h)=>t.cols[h]&&t.cols[h]!=='操作'&&!sensitive(t.cols[h])&&v.trim().toLowerCase()===q);if(col<0)return;count++;if(count>100)return;
         const link=button('','hitrow',()=>{s.table=j;s.criteria=[];s.draft=[];s.search=q;s.page=1;s.selected=i;dialog.close();openPage(p.key);detail(p,s,{id:i,cells,draft:false});});link.append(node('strong','',p.group+' / '+p.title),node('span','',t.cols[col]+' · '+cells[col]));results.append(link);
       });});}msg.textContent=count?'共找到 '+count+' 条匹配记录。'+(count>100?'显示前 100 条。':''):'已收录的快照中没有此字段值。';
-    };f.onsubmit=e=>{e.preventDefault();search();};show('跨页面关联查询',b);search();x.focus();
+    };f.append(x,button('查找','btn primary',search));bindSearch(f,search);show('跨页面关联查询',b);search();x.focus();
   }
   function edit(s,r,value,label){if(!s.edits.has(s.table))s.edits.set(s.table,new Map());const map=s.edits.get(s.table),had=map.has(r.id),prev=map.get(r.id);map.set(r.id,value);changes.push({label,undo:()=>had?map.set(r.id,prev):map.delete(r.id)});}
   function undo(){const last=changes.pop();if(last){last.undo();render();tip('已撤销本机演练 · '+last.label);}}

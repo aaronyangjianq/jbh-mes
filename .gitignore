@@ -7,3 +7,4 @@ dist-private/
 snapshot*.json
 snapshot*.js
 __pycache__/
+

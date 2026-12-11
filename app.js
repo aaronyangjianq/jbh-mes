@@ -18,10 +18,10 @@
   function textInput(value='',hint=''){const e=node('input','input');e.type='text';e.value=str(value);e.placeholder=hint;return e;}
   function dropdown(values,current,placeholder){const d=node('select','input');if(placeholder!=null)d.add(new Option(placeholder,''));for(const k of uniq(values))d.add(new Option(k,k));d.value=current||'';return d;}
   function tip(message){clearTimeout(clock);notice.textContent=message;clock=setTimeout(()=>{notice.textContent='';},3500);}
-  function show(title,content,actions=[]){
+  function show(title,content,actions=[],closeLabel='关闭'){
     delete dialog.dataset.placement;
     const h=node('div','dlg-head'),t=node('h2','',title);t.id='dialog-title';h.append(t,button('×','icon-btn',()=>dialog.close(),'关闭'));
-    const body=node('div','dlg-body');body.append(content);const foot=node('div','modal-actions');foot.append(...actions,button('关闭','btn',()=>dialog.close()));
+    const body=node('div','dlg-body');body.append(content);const foot=node('div','modal-actions');foot.append(...actions,button(closeLabel,'btn',()=>dialog.close()));
     dialog.replaceChildren(h,body,foot);if(!dialog.open)dialog.showModal();else body.scrollTop=0;
   }
   function infoPairs(fields){const dl=node('dl','keyvals');for(const item of arr(fields)){
@@ -401,6 +401,7 @@
     }
     tableBox.append(pager);
     let page=1,size=Number(t.pageSize)>0?Math.min(500,Math.trunc(Number(t.pageSize))):10;
+    if(t.paging===false)size=Math.max(1,data.length);
     function draw() {
       const slice=rowDetails.pageSlice(data,page,size);page=slice.current;body.replaceChildren();pager.replaceChildren();
       for(const row of slice.rows) {
@@ -436,6 +437,7 @@
           cell.append(detailTable(branch,null,[],'',branches,path));childRow.append(cell);body.append(childRow);
         }
       }
+      if(t.paging===false){pager.hidden=true;return;}
       const label=query.length?'匹配 '+data.length+' 条':t.total==null?'已收录 '+data.length+' 条':'共 '+t.total+' 条'+(t.total!==data.length?'，已收录 '+data.length+' 条':'');
       pager.append(node('span','range',label));
       const sizes=dropdown(uniq([10,20,50,100,size]).sort((a,b)=>a-b).map(n=>n+' 条/页'),size+' 条/页');sizes.setAttribute('aria-label','明细每页条数');
@@ -471,12 +473,35 @@
   function detailBody(p,s,r,title) {
     const t=s.tables[s.table],box=node('div','record-detail-body');
     const parent=r && !r.draft && s.table===0?rowDetails.find(p,t,r.cells,r.id):null;
-    const named=parent?.views?.[title];
+    const named=parent?.actionDetails?.[title]||parent?.views?.[title];
     const d=named || (title==='操作日志'&&parent?{
       title,fields:[],tables:arr(parent.tables).filter(t=>t.title===title),panels:arr(parent.panels).filter(t=>t.title===title)
     }:parent);
     if(p.key==='生产管理/pqc巡检' && d){
       return {box:window.MESPqc.render(d),placement:'page',title:'巡检内容'};
+    }
+    if(p.group==='工厂日志管理' && title==='操作日志' && Array.isArray(named?.items)){
+      const timeline=node('ol','record-timeline');
+      for(const item of named.items){
+        const event=node('li'),line=node('div','timeline-heading');
+        const values=arr(item.values).filter(Boolean);
+        if(values.length)for(const value of values)line.append(node('span','',str(value)));
+        else line.textContent=str(item.title);
+        event.append(line);if(item.description)event.append(node('p','',item.description));
+        timeline.append(event);
+      }
+      box.append(timeline);
+      if(!named.items.length)box.append(node('p','detail-note',named.complete?'暂无数据':'操作记录尚未核实'));
+      return {box,placement:rowDetails.placement(p,named),title:named.title||title,closeLabel:'取消'};
+    }
+    if(p.key==='生产工序汇报/生产订单' && d?.action==='报工进度'){
+      box.classList.add('report-progress');
+      const summary=node('div','report-progress-summary'),fields=arr(d.fields);
+      summary.append(detailFields(fields.slice(0,3)),detailFields(fields.slice(3)));
+      box.append(summary);
+      for(const table of arr(d.tables))box.append(detailTable({...table,paging:false}));
+      if(d.formula)box.append(node('p','detail-source-text',d.formula));
+      return {box,placement:rowDetails.placement(p,d),title:d.title};
     }
     const grouped=p.group==='工厂日志管理'?groupedDetail(d):null;
     if(grouped&&title!=='操作日志')return {box:grouped,placement:rowDetails.placement(p,d),title:str(d.title)||title};
@@ -526,7 +551,7 @@
       card.append(node('h2','record-title',view.title),view.box);foot.append(button('返回','btn',()=>{render();main.scrollTop=0;}));
       section.append(card,foot);main.replaceChildren(section);main.scrollTop=0;return;
     }
-    show(view.title,view.box);dialog.dataset.placement=view.placement;
+    show(view.title,view.box,[],view.closeLabel);dialog.dataset.placement=view.placement;
   }
   function related(initial){
     const b=node('div'),f=node('form','inline-actions'),x=textInput(initial,'输入完整单号、批次或条码'),results=node('div','hitlist'),msg=node('p','tip');b.append(f,msg,results);

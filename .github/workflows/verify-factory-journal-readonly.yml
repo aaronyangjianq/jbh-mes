@@ -1,0 +1,79 @@
+name: Verify recovered journal collector
+on:
+  push:
+    branches: [codex/verify-factory-journal-readonly]
+permissions:
+  contents: read
+jobs:
+  local-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Python and read-only capture behavior offline
+        run: |
+          python3 -m py_compile tools/capture_factory_details.py
+          node --check tools/factory_journal_view.js
+          python3 - <<'PY'
+          import json, sys, tempfile, types
+          from pathlib import Path
+          sys.path.insert(0, 'tools')
+          # No MES instance, browser session, or Playwright installation participates in this test.
+          api = types.ModuleType('playwright.sync_api')
+          api.Error = RuntimeError
+          def unexpected_browser():
+              raise AssertionError('No browser should be opened by checkpoint-only recovery')
+          api.sync_playwright = unexpected_browser
+          sys.modules['playwright'] = types.ModuleType('playwright')
+          sys.modules['playwright.sync_api'] = api
+          import capture_factory_details as c
+          keys = ['FIXTURE-A', 'FIXTURE-B']
+          base = {'pages': {c.PAGE: {'tables': [{'columns': ['单据编号'], 'rows': [[k] for k in keys]}]}}}
+          assert c.journal_keys(base) == keys
+          try:
+              c.journal_keys({'pages': {c.PAGE: {'tables': [{'columns': ['单据编号'], 'rows': [['X'], ['X']]}]}}})
+          except ValueError:
+              pass
+          else:
+              raise AssertionError('Duplicate parent accepted')
+          def detail(k, v):
+              return {'parentKey': k, 'captureStatus': 'observed',
+                      'fields': [{'label':'单据编号','value':k},{'label':'实际作业时间(分)S=F-R','value':v}],
+                      'actionDetails': {'操作日志':{'action':'操作日志','complete':True}}}
+          assert c.checked_detail(keys[0], detail(keys[0], '15'))
+          assert not c.checked_detail(keys[0], detail(keys[1], '15'))
+          assert not c.checked_detail(keys[0], {**detail(keys[0], '15'), 'sourcePage':'其他页面'})
+          assert not c.agrees_with_list({'实际作业时间(分)':'15'}, detail(keys[0], '')['fields'])
+          assert not c.agrees_with_list({'实际作业时间(分)':'15'}, detail(keys[0], '13')['fields'])
+          assert c.agrees_with_list({'实际作业时间(分)':'15'}, detail(keys[0], '15.00')['fields'])
+          class Clock:
+              def __init__(self): self.seconds = 0
+              def monotonic(self): return self.seconds
+              def sleep(self, amount): self.seconds += amount
+          class Page:
+              url = 'http://wms.jinboway.com/#/productionLog/allFactoryLog'
+              def evaluate(self, _code, _kind):
+                  return detail(keys[0], '0' if clock.seconds < 5 else '15')
+          clock = Clock()
+          c.time = clock
+          result = c.read_view(Page(), 'detail', keys[0], {'实际作业时间(分)':'15'})
+          assert clock.seconds >= 7.5 and result['fields'][1]['value'] == '15'
+          with tempfile.TemporaryDirectory() as work:
+              folder = Path(work)
+              out = folder/'private-output'
+              out.mkdir()
+              baseline = folder/'main.json'
+              baseline.write_text(json.dumps(base))
+              source = folder/'existing.json'
+              source.write_text(json.dumps({'pages':{c.PAGE:{'details':{k:detail(k,'15') for k in keys}}}}))
+              args = types.SimpleNamespace(source=baseline, out=out, existing=[source], limit=None)
+              c.collect(args)
+              files = sorted(out.glob('journal-*.json'))
+              assert len(files)==2
+              expected = {f.name:f.read_bytes() for f in files}
+              c.collect(args)
+              assert expected == {f.name:f.read_bytes() for f in files}
+          print('Passed unique-key, source, metric, delayed-fill and checkpoint recovery checks.')
+          PY

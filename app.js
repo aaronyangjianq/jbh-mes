@@ -66,7 +66,7 @@
   function shell(){
     const header=node('header','topbar'),brand=button('','brand',()=>openPage(HOME),'MES 首页'),mark=node('span','brand-mark');
     mark.append(node('i'),node('i'),node('i'));brand.append(mark,node('span','','MES'));const actions=node('div','top-actions');chip=button('','top-snapshot',showInfo);
-    actions.append(chip,node('span','divider-vertical'),button('载入快照','top-btn',()=>file.click()));header.append(brand,actions);
+    actions.append(chip,node('span','divider-vertical'),button('载入快照','top-btn',()=>file.click()),button('选择快照文件夹','top-btn',()=>folder.click()));header.append(brand,actions);
     const aside=node('aside','sidebar'),tools=node('div','sidetools'),box=node('label','side-search');menuInput=textInput('','搜索菜单');menuInput.setAttribute('aria-label','搜索菜单');
     menuInput.oninput=()=>{menuText=menuInput.value;navigation();};box.append(menuInput);tools.append(box);navEl=node('nav');aside.append(tools,navEl);tabEl=node('div','tabbar');main=node('main','workspace');root.replaceChildren(header,aside,tabEl,main);render();
   }
@@ -122,6 +122,9 @@
     const copy=document.documentElement.cloneNode(true);
     for(const selector of ['#app','#dialog','#notice'])copy.querySelector(selector)?.replaceChildren();
     copy.querySelector('#dialog')?.removeAttribute('open');
+    const embedded=copy.querySelector('script[data-mes-embedded]');
+    if(embedded)embedded.textContent='window.MES_SNAPSHOT='+JSON.stringify({schemaVersion:1,pages:records}).replace(/</g,'\\u003c')+';';
+    for(const extra of copy.querySelectorAll('input[webkitdirectory]'))extra.remove();
     const rootCopy=copy.querySelector('#app'); if(rootCopy)rootCopy.className='';
     downloadLocal('国内MES-正式数据仿真.html','<!doctype html>\n'+copy.outerHTML,'text/html;charset=utf-8');
   }
@@ -291,8 +294,43 @@
     if(/刷新|重新加载/.test(n)){render();tip('已重新显示本地快照');return;}
     const box=node('div');box.append(node('p','','页面提供「'+n+'」。此操作的运行结果尚未采集。'),infoPairs([['模块',p.group],['页面',p.title],['操作',n]]));show('操作预览 · '+n,box);
   }
-  async function importFile(f){try{const data=JSON.parse((await f.text()).replace(/^\uFEFF/,''));install(data);tabs=tabs.filter(t=>t===HOME||pages.has(t));if(dialog.open)dialog.close();openPage(pages.has(path)?path:HOME);tip('已载入 '+snapshotCount+' 个页面快照');}catch(error){tip('无法载入快照 · '+error.message);}}
-  file.onchange=()=>{const f=file.files?.[0];file.value='';if(!f)return;if(changes.length)show('替换当前快照',node('p','','载入后会清空本次演练的更改。'),[button('载入并清空演练','btn primary',()=>importFile(f))]);else importFile(f);};
+  function preferPage(previous, candidate) {
+    if(!previous)return candidate;
+    const score=p=>[p.scopeYear===2026?1:0, arr(p.tables?.[0]?.rows).length,Number(p.total)||0,arr(p.panels).length];
+    const a=score(previous),b=score(candidate);let pick=false;
+    for(let i=0;i<a.length;i++){if(a[i]!==b[i]){pick=b[i]>a[i];break;}}
+    const chosen=pick?candidate:previous, other=pick?previous:candidate;
+    const merged={...other,...chosen};
+    if(chosen.tables?.length===1 && other.tables?.length>1)merged.tables=[chosen.tables[0],...other.tables.slice(1)];
+    if(chosen.details||other.details)merged.details={...(other.details||{}),...(chosen.details||{})};
+    return merged;
+  }
+  async function importFiles(files) {
+    try{
+      const combined={pages:{}};
+      for(const sourceFile of files){
+        if(!sourceFile.name.toLowerCase().endsWith('.json'))continue;
+        const data=JSON.parse((await sourceFile.text()).replace(/^\uFEFF/,''));
+        if(!data?.pages)continue;
+        validate(data);
+        for(const [key,record] of Object.entries(data.pages))
+          combined.pages[key]=preferPage(combined.pages[key],record);
+      }
+      if(!Object.keys(combined.pages).length)throw Error('所选文件中没有 MES 页面快照');
+      install(combined);tabs=tabs.filter(t=>t===HOME||pages.has(t));
+      if(dialog.open)dialog.close();openPage(pages.has(path)?path:HOME);
+      tip('已载入 '+snapshotCount+' 个页面快照');
+    }catch(error){tip('无法载入快照 · '+error.message);}
+  }
+  function selectLocal(input) {
+    const files=Array.from(input.files||[]);input.value='';
+    if(!files.length)return;
+    if(changes.length)show('替换当前快照',node('p','','载入后会清空本次演练的更改。'),[button('载入并清空演练','btn primary',()=>importFiles(files))]);
+    else importFiles(files);
+  }
+  file.multiple=true;file.onchange=()=>selectLocal(file);
+  const folder=document.createElement('input');folder.type='file';folder.hidden=true;folder.multiple=true;
+  folder.setAttribute('webkitdirectory','');folder.onchange=()=>selectLocal(folder);document.body.append(folder);
   dialog.onclick=e=>{if(e.target===dialog)dialog.close();};
   window.addEventListener('hashchange',()=>{const v=readPath();if(v!==path)openPage(v,false);});
   window.matchMedia('(max-width:720px)').addEventListener('change',e=>{collapsed=e.matches;root.classList.toggle('folded',collapsed);navigation();});

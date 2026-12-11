@@ -305,6 +305,19 @@
     if(chosen.details||other.details)merged.details={...(other.details||{}),...(chosen.details||{})};
     return merged;
   }
+  function applyYearScope(key, record) {
+    const isSN=key==='生产管理/SN管理';
+    const isTest=key==='生产管理/测试数据'||key==='生产管理/上位机测试数据';
+    if((!isSN&&!isTest)||Number(record.scopeYear)===2026||!record.tables?.[0])return record;
+    const table=record.tables[0], labels=isSN?['测试时间','使用时间']:['操作时间'];
+    const indices=table.columns.flatMap((name,i)=>labels.includes(str(name))?[i]:[]);
+    const rows=table.rows.filter(row=>indices.some(i=>/^2026(?:年|[-/.]|$)/.test(str(Array.isArray(row)?row[i]:row[table.columns[i]]))));
+    return {...record,total:null,complete:false,fullDatabaseTotal:record.total,
+      queryDescription:'仅保留已采行中，'+labels.join('或')+'明确显示为2026年的记录。',
+      coverageStatus:'2026年可核实行，年度总数待核',
+      notes:isSN?'SN管理没有日期筛选。按生产年份核对须使用生产批次的生产日期。':'已取得的页面行按操作时间筛选，未取得年度总数。',
+      tables:[{...table,rows},...record.tables.slice(1)]};
+  }
   async function importFiles(files) {
     try{
       const combined={pages:{}};
@@ -314,7 +327,7 @@
         if(!data?.pages)continue;
         validate(data);
         for(const [key,record] of Object.entries(data.pages))
-          combined.pages[key]=preferPage(combined.pages[key],record);
+          combined.pages[key]=preferPage(combined.pages[key],applyYearScope(key,record));
       }
       if(!Object.keys(combined.pages).length)throw Error('所选文件中没有 MES 页面快照');
       install(combined);tabs=tabs.filter(t=>t===HOME||pages.has(t));

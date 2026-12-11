@@ -1,7 +1,8 @@
 """Build a private offline MES application from read-only page captures."""
 
 import argparse
-import copy
+from snapshot_coverage import merge_pages, write_coverage, write_parent_coverage
+import year_archive
 import csv
 import hashlib
 from datetime import datetime, timezone
@@ -9,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sqlite3
 import zipfile
 
 
@@ -32,6 +34,14 @@ def scrub(value):
         clean = {k: scrub(v) for k, v in value.items() if not SECRET.search(k)}
         columns = clean.get("columns", [])
         if columns and "rows" in clean:
+            rows = []
+            for row in clean["rows"]:
+                if isinstance(row, list):
+                    values = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
+                    if not values or values in (["暂无数据"], ["暂无记录"]):
+                        continue
+                rows.append(row)
+            clean["rows"] = rows
             hidden = [i for i, col in enumerate(columns) if SECRET.search(str(col)) or PHONE.search(str(col))]
             for row in clean["rows"]:
                 if isinstance(row, list):
@@ -50,52 +60,6 @@ def scrub(value):
 
 def table_rows(page):
     return [len(table.get("rows", [])) for table in page.get("tables", [])]
-
-
-def rank(page):
-    counts = table_rows(page)
-    return (page.get("scopeYear") == 2026, counts[0] if counts else 0, page.get("total") or 0, sum(counts[1:]),
-            bool(page.get("complete")), str(page.get("capturedAt") or ""))
-
-
-def combine(snapshots):
-    # Repeated captures commonly include the first page twice, or an empty loading state.
-    candidates = list(snapshots)
-    runs = {}
-    for p in snapshots:
-        if all(p.get(k) is not None for k in ("pageNumber", "pageSize", "queryKey")):
-            n, size = p["pageNumber"], p["pageSize"]
-            if isinstance(n, int) and n > 0 and isinstance(size, int) and size > 0:
-                key = (p["queryKey"], size, p.get("total"))
-                group = runs.setdefault(key, {})
-                if n not in group or rank(group[n]) < rank(p):
-                    group[n] = p
-    for (_, size, total), by_number in runs.items():
-        if 1 not in by_number or not by_number[1].get("tables"):
-            continue
-        merged = copy.deepcopy(by_number[1])
-        merged["tables"][0]["rows"] = []
-        numbers = []
-        for n, part in sorted(by_number.items()):
-            if not part.get("tables") or part["tables"][0]["columns"] != merged["tables"][0]["columns"]:
-                continue
-            merged["tables"][0]["rows"].extend(part["tables"][0]["rows"])
-            numbers.append(n)
-        merged["capturedPageNumbers"] = numbers
-        merged["complete"] = (isinstance(total, int) and len(merged["tables"][0]["rows"]) == total
-                              and numbers == list(range(1, max(1, (total + size - 1) // size) + 1)))
-        candidates.append(merged)
-    best = copy.deepcopy(max(candidates, key=rank))
-    for part in sorted(snapshots, key=rank, reverse=True):
-        for k in ("details", "rowDetails", "detailsByRow", "variants"):
-            if isinstance(part.get(k), dict):
-                best.setdefault(k, {})
-                for identifier, content in part[k].items():
-                    best[k].setdefault(identifier, content)
-        for k in ("panels", "groups", "filters", "actions", "buttons", "text"):
-            if not best.get(k) and part.get(k):
-                best[k] = part[k]
-    return best
 
 
 def status(page):
@@ -122,6 +86,7 @@ def add_arco_captures(src, catalog, by_path):
         encoded = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
+    yearly = []
     for manifest_file in sorted(src.rglob("manifest.json")):
         manifest = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
         if manifest.get("format") != "mes-arco-pages-v1":
@@ -132,6 +97,9 @@ def add_arco_captures(src, catalog, by_path):
         if len(paths) != 1:
             raise ValueError(f"无法从浏览器标题确定唯一正式菜单：{title}")
         key = paths[0]
+        if key in year_archive.NAMES.values():
+            yearly.append(manifest_file.parent)
+            continue
         group, title = key.split("/", 1)
         rows, stamp, totals = [], None, []
         for expected, part in enumerate(sorted(manifest_file.parent.glob("page-*.json")), 1):
@@ -155,32 +123,50 @@ def add_arco_captures(src, catalog, by_path):
                 "tables": [{"title": title, "columns": identity["columns"], "rows": rows}],
                 "notes": f"已读取 {len(totals)} 页。首次显示 {totals[0]} 条，末次显示 {total} 条。"}
         by_path.setdefault(key, []).append(scrub(page))
+    return yearly
 
 
-def build(src, out):
+def build(src, out, baselines=()):
     if out.resolve().is_relative_to(ROOT):
         raise ValueError("含业务数据的文件须输出至代码仓库之外")
     catalog = read_catalog()
     expected = dict.fromkeys(catalog)
     expected["主页/主页"] = None
     by_path = {}
-    for f in sorted(src.glob("*.json")):
+    files = dict.fromkeys([*baselines, *sorted(src.rglob("*.json"))])
+    for f in files:
+        if f.name == "manifest.json" or re.fullmatch(r"page-\d+\.json", f.name):
+            continue
+        if f.resolve().is_relative_to(out.resolve()):
+            continue
         data = json.loads(f.read_text(encoding="utf-8-sig"))
-        if not isinstance(data, dict) or "pages" not in data:
+        if not isinstance(data, dict) or not isinstance(data.get("pages"), dict):
             continue
         for name, p in data["pages"].items():
             if not isinstance(p, dict):
                 raise ValueError(f"{f.name}: invalid page {name}")
             by_path.setdefault(name, []).append(scrub(p))
-    add_arco_captures(src, catalog, by_path)
-    if not by_path:
+    yearly = add_arco_captures(src, catalog, by_path)
+    if not by_path and not yearly:
         raise ValueError("输入目录中没有已采集的页面")
-    pages = {key: combine(parts) for key, parts in by_path.items()}
+    pages = {key: merge_pages(parts, key) for key, parts in by_path.items()}
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     output = {"schemaVersion": 1, "generatedAt": stamp, "pages": pages}
     source = out / "国内MES-正式页面快照.json"
     source.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    extra = []
+    if yearly:
+        archive = out / "国内MES-年度分页数据.sqlite"
+        with sqlite3.connect(archive) as db:
+            year_archive.initialize(db)
+            batches = year_archive.read_batches(source)
+            year_archive.import_snapshot(db, source, batches)
+            for directory in yearly:
+                year_archive.import_manifest(db, directory, batches)
+            summary = out / "国内MES-年度分片核对.json"
+            summary.write_text(json.dumps(year_archive.list_runs(db), ensure_ascii=False, indent=2), encoding="utf-8")
+        extra = [archive,summary]
     manifest = out / "国内MES-逐页采集清单.csv"
     with manifest.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
@@ -195,6 +181,11 @@ def build(src, out):
             writer.writerow([group, title, status(p), (p or {}).get("total"), counts[0] if counts else 0,
                              sum(counts[1:]), (p or {}).get("queryDescription") or scope,
                              (p or {}).get("capturedAt"), (p or {}).get("notes")])
+    detail_manifest = out / "国内MES-主表与逐父键分区核对.csv"
+    audit = write_coverage(detail_manifest, catalog, pages)
+    parent_manifest = out / "国内MES-逐父行只读详情核对.csv"
+    write_parent_coverage(parent_manifest, catalog, pages)
+    extra.append(parent_manifest)
     index = (ROOT / "index.html").read_text(encoding="utf-8")
     if "<!-- MES_SNAPSHOT -->" not in index:
         raise ValueError("HTML 模板缺少快照插入位置")
@@ -208,15 +199,18 @@ def build(src, out):
     html.write_text(index, encoding="utf-8")
     bundle = out / "国内MES-离线原型与数据.zip"
     with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        for path in (html, source, manifest):
+        for path in (html, source, manifest, detail_manifest, *extra):
             z.write(path, path.name)
     print(json.dumps({"catalog": len(catalog), "observed": len(catalog.keys() & pages.keys()),
-                      "unmatched": list(pages.keys() - expected.keys()), "files": [p.name for p in (html, source, manifest, bundle)]}, ensure_ascii=False))
+                      "parentKeys": sum(r["保存了详情的父键数"] for r in audit),
+                      "unmatched": list(pages.keys() - expected.keys()), "files": [p.name for p in (html, source, manifest, detail_manifest, *extra, bundle)]}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--input", type=Path, required=True)
     args.add_argument("--output", type=Path, required=True)
+    args.add_argument("--baseline", action="append", type=Path, default=[],
+                      help="已有私有快照；可以重复指定，保留已核齐的主表与已有详情")
     config = args.parse_args()
-    build(config.input, config.output)
+    build(config.input, config.output, config.baseline)

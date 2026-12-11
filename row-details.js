@@ -18,7 +18,7 @@
     '计划管理/取消工序订单列表', '返工管理/返工单', '生产工序汇报/生产订单'
   ]);
   function placement(page, detail) {
-    return detail?.placement || detail?.detailPlacement || page.record?.detailPlacement || (inlinePages.has(page.key) ? 'inline'
+    return detail?.placement || detail?.detailPlacement || (detail?.viewMode==='page'?'page':null) || page.record?.detailPlacement || (inlinePages.has(page.key) ? 'inline'
       : page.key === '产品管理/产品列表' ? 'page' : 'dialog');
   }
   function recordScoped(page) {
@@ -62,9 +62,17 @@
     }
     return cached.get(signature).get(JSON.stringify(values)) === 1;
   }
-  function find(page, table, cells) {
+  function find(page, table, cells, originalIndex) {
     const source = page.record;
-    if (!source?.details || !table || !Array.isArray(table.rows)) return null;
+    if (!source || !table || !Array.isArray(table.rows)) return null;
+    if (Number.isInteger(originalIndex) && source.complete === true && source.total === table.rows.length) {
+      const attached = list(source.snapshotRowDetails).filter(item => item.rowIndex === originalIndex &&
+        item.capturedAt === source.capturedAt && item.detail && Array.isArray(item.row) &&
+        JSON.stringify(item.row) === JSON.stringify(cells) &&
+        JSON.stringify(table.rows[originalIndex]) === JSON.stringify(cells));
+      if (attached.length === 1) return attached[0].detail;
+    }
+    if (!source.details) return null;
     const declared=source.detailKeyFields || source.primaryKey || legacyKeys[page.key];
     const fields = Array.isArray(declared)?declared:typeof declared==='string'?[declared]:[];
     const values = valuesFor(table.cols, cells, fields);
@@ -84,7 +92,9 @@
   function sections(page, detail, action) {
     const all = list(page.schema.sections);
     const schema = recordScoped(page) ? all : [];
-    const tables = list(detail?.tables), panels = list(detail?.panels);
+    const parts=list(detail?.sections).filter(s=>s&&typeof s==='object');
+    const tables = [...list(detail?.tables),...parts.filter(s=>Array.isArray(s.columns)&&Array.isArray(s.rows))];
+    const panels = [...list(detail?.panels),...parts];
     const names = [...new Set([...schema, ...tables, ...panels].map(x => x.title).filter(Boolean))];
     const segment = typeof action === 'string' && names.includes(action) ? action : '';
     const eligible = segment ? [segment] : names.filter(n => !(action === '查看' && n === '操作日志'));
@@ -94,6 +104,23 @@
   function emptyVerified(table) {
     return !!table && list(table.rows).length === 0 && !(Number(table.total)>0) && (table.total === 0 || table.complete === true
       || table.status === 'empty_verified' || table.emptyVerified === true);
+  }
+  function mergeTree(primary, secondary) {
+    if(!list(secondary.nestedTables).length)return primary;
+    const sameRows=(a,b)=>!!a&&!!b&&JSON.stringify([a.columns,a.rows])===JSON.stringify([b.columns,b.rows]);
+    if(!sameRows(primary,secondary))return primary;
+    const kept=treeIndex(primary),incoming=treeIndex(secondary);
+    const ordered=list(secondary.nestedTables).filter(t=>Array.isArray(t.parentPath)).sort((a,b)=>a.parentPath.length-b.parentPath.length);
+    for(const child of ordered) {
+      const path=child.parentPath,key=JSON.stringify(path);
+      let aligned=true;
+      for(let i=1;i<path.length;i++){
+        const ancestor=JSON.stringify(path.slice(0,i));
+        if(!sameRows(kept.get(ancestor),incoming.get(ancestor))){aligned=false;break;}
+      }
+      if(aligned&&!kept.get(key)?.columns)kept.set(key,child);
+    }
+    return {...primary,nestedTables:[...kept.values()].filter(t=>t.columns)};
   }
   function merge(old, fresh) {
     if(!old)return fresh;
@@ -119,7 +146,7 @@
         const rank=t=>[Number(complete(t)),list(t.rows).length,text(t.capturedAt)];
         const a=rank(previous),b=rank(item);
         const diff=a.findIndex((v,i)=>v!==b[i]);
-        if(diff<0||b[diff]>a[diff])parts.set(item.title,item);
+        parts.set(item.title,diff<0||b[diff]>a[diff]?mergeTree(item,previous):mergeTree(previous,item));
       }
       combined[kind]=[...parts.values()];
     }
@@ -130,7 +157,14 @@
     const current = Math.max(1, Math.min(page, pages));
     return {current, pages, rows:rows.slice((current - 1) * size, current * size)};
   }
-  const api = {placement, recordScoped, find, sections, emptyVerified, pageSlice, merge, listProjection};
+  function treeIndex(table) {
+    const branches=new Map();
+    const valid=path=>Array.isArray(path)&&path.length>0&&path.every(n=>Number.isInteger(n)&&n>=0);
+    for(const path of list(table?.expandablePaths))if(valid(path))branches.set(JSON.stringify(path),{});
+    for(const child of list(table?.nestedTables))if(valid(child.parentPath))branches.set(JSON.stringify(child.parentPath),child);
+    return branches;
+  }
+  const api = {placement, recordScoped, find, sections, emptyVerified, pageSlice, merge, listProjection, treeIndex};
   if (typeof window !== 'undefined') window.MESRowDetails = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

@@ -65,3 +65,23 @@ test('reconstruct official excerpt columns without moving observed fields or fil
   assert.deepEqual(source.rows,[['TEST',0]]);
   assert.equal(details.listProjection(source,schema,{coverageStatus:'正式页面'}),source);
 });
+
+test('BOM expansions retain each level’s column titles and follow exact parent row paths', () => {
+  const first={parentPath:[0],columns:['子项物料'],rows:[['X']]};
+  const second={parentPath:[1],columns:['料号'],rows:[['Y']]};
+  const deep={parentPath:[1,0],columns:['层级','需求量'],rows:[['三',4]]};
+  const tree=details.treeIndex({nestedTables:[first,second,deep],expandablePaths:[[1,1],[2]]});
+  assert.deepEqual(tree.get('[0]'),first);
+  assert.equal(tree.get('[0,0]'),undefined);
+  assert.deepEqual(tree.get('[1,0]').columns,['层级','需求量']);
+  assert.deepEqual(tree.get('[1,1]'),{});
+});
+
+test('merge expansion paths only when both captures agree on the order of the parent rows', () => {
+  const base={title:'BOM结构',columns:['料号'],rows:[['A'],['B']]};
+  const one={parentPath:[0],columns:['子件'],rows:[['X']]},two={parentPath:[1],columns:['子件'],rows:[['Y']]};
+  const a={tables:[{...base,nestedTables:[one]}]}, b={tables:[{...base,nestedTables:[two]}]};
+  assert.equal(details.merge(a,b).tables[0].nestedTables.length,2);
+  const reordered={tables:[{...b.tables[0],rows:[['B'],['A']]}]};
+  assert.deepEqual(details.merge(a,reordered).tables[0].nestedTables,[two]);
+});

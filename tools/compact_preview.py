@@ -4,11 +4,52 @@ import argparse
 import base64
 import gzip
 from html import escape
+import json
 from pathlib import Path
 import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def pack_column(values):
+    if not all(isinstance(v, str) for v in values):
+        return values
+    choices = [values]
+    dictionary = list(dict.fromkeys(values))
+    if len(dictionary) < len(values) * 0.85:
+        indices = {v: i for i, v in enumerate(dictionary)}
+        choices.append({"d": dictionary, "i": [indices[v] for v in values]})
+    previous = ""
+    prefixes, suffixes = [], []
+    for value in values:
+        n = 0
+        for a, b in zip(previous, value):
+            if a != b:
+                break
+            n += 1
+        prefixes.append(n)
+        suffixes.append(value[n:])
+        previous = value
+    choices.append({"p": prefixes, "s": suffixes})
+    return min(choices, key=lambda obj: len(gzip.compress(encoded(obj), compresslevel=3, mtime=0)))
+
+
+def pack(value):
+    if isinstance(value, list):
+        return [pack(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    rows, columns = value.get("rows"), value.get("columns")
+    if (isinstance(columns, list) and columns and isinstance(rows, list) and len(rows) >= 8 and
+            "_mesColumns" not in value and all(isinstance(row, list) and len(row) == len(columns) for row in rows)):
+        result = {k: pack(v) for k, v in value.items() if k != "rows"}
+        result["_mesColumns"] = [pack_column(list(items)) for items in zip(*rows)]
+        return result
+    return {k: pack(v) for k, v in value.items()}
 
 
 def build(snapshot, destination):
@@ -20,13 +61,30 @@ def build(snapshot, destination):
     assets = re.findall(r'<script src="([\w.-]+\.js)"></script>', template)
     if not assets or assets[-1] != "app.js":
         raise ValueError("无法确认应用入口")
-    blob = base64.b64encode(gzip.compress(snapshot.read_bytes(), mtime=0)).decode("ascii")
+    compact = pack(json.loads(snapshot.read_bytes()))
+    blob = base64.b64encode(gzip.compress(encoded(compact), mtime=0)).decode("ascii")
     marker = '<script type="application/octet-stream" id="mes-encoded">' + escape(blob) + "</script>"
     template = template.replace("<!-- MES_SNAPSHOT -->", marker)
     load = """
 const buffer = Uint8Array.from(atob(document.getElementById('mes-encoded').textContent), c => c.charCodeAt(0));
 const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
-window.MES_SNAPSHOT = JSON.parse(await new Response(stream).text());
+function unpackColumn(column) {
+  if (Array.isArray(column)) return column;
+  if (column.d) return column.i.map(i => column.d[i]);
+  let previous = '';
+  return column.s.map((suffix,i) => {
+    previous = Array.from(previous).slice(0,column.p[i]).join('') + suffix;
+    return previous;
+  });
+}
+window.MES_SNAPSHOT = JSON.parse(await new Response(stream).text(), (_key, value) => {
+  if (value && Array.isArray(value._mesColumns)) {
+    const columns = value._mesColumns.map(unpackColumn);
+    value.rows = Array.from({length: columns[0].length}, (_v, i) => columns.map(c => c[i]));
+    delete value._mesColumns;
+  }
+  return value;
+});
 document.getElementById('mes-encoded').remove();
 """
     for asset in assets:

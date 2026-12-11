@@ -18,17 +18,33 @@
     }
     container.append(group);
   }
-  function fieldValues(record) {
+  function fieldValues(record, section = '基本信息') {
     const values = new Map();
-    for (const item of record?.filters || []) {
+    for (const item of section === '基本信息' ? record?.filters || [] : []) {
       if (/[：:]$/.test(item.label)) values.set(label(item.label), text(item.value));
     }
     for (const panel of record?.panels || []) {
+      if (panel.title && panel.title !== section) continue;
       for (const [name, value] of panel.fields || []) values.set(label(name), text(value));
     }
     return values;
   }
-  function grid(container, columns, entries, message) {
+  function showRowView(view) {
+    const dialog = element('dialog', 'trace-detail-modal');
+    dialog.append(element('h2', '', view?.title || '详情'));
+    if (view?.columns) {
+      const host = element('div');
+      grid(host, view.columns, view.rows || [], view.empty ? '暂无数据' : '明细尚未收录', view.rowViews);
+      dialog.append(host);
+    } else {
+      dialog.append(element('pre', '', view?.text || '此行的查看详情尚未收录'));
+    }
+    const footer = element('footer', 'modal-actions'), close = element('button', 'btn', '关闭');
+    close.type = 'button'; close.onclick = () => dialog.close();
+    footer.append(close); dialog.append(footer); document.body.append(dialog);
+    dialog.onclose = () => dialog.remove(); dialog.showModal();
+  }
+  function grid(container, columns, entries, message, views) {
     const scroller = element('div', 'trace-scroll');
     const table = element('table', 'data-table trace-table');
     const row = table.createTHead().insertRow();
@@ -36,7 +52,17 @@
     const body = table.createTBody();
     for (const entry of entries) {
       const tr = body.insertRow();
-      columns.forEach((col, index) => tr.append(element('td', '', Array.isArray(entry) ? entry[index] : entry[col])));
+      columns.forEach((col, index) => {
+        const value = Array.isArray(entry) ? entry[index] : entry[col];
+        const cell = element('td', '', value);
+        cell.title = text(value);
+        if (['操作','测试数据','参数详情'].includes(col) && /^(查看详情|查询详情)$/.test(text(value))) {
+          const button = element('button', 'rowlink', value);
+          button.type = 'button'; button.onclick = () => showRowView(views?.[JSON.stringify(entry)]);
+          cell.replaceChildren(button);
+        }
+        tr.append(cell);
+      });
     }
     if (!entries.length) {
       const cell = body.insertRow().insertCell();
@@ -67,7 +93,7 @@
     input.value = state.traceQuery || '';
     input.setAttribute('aria-label', prompt);
     field.append(element('span', 'query-label', prompt), input);
-    const search = element('button', 'btn primary', '搜索');
+    const search = element('button', 'btn primary query-search', '搜索');
     search.type = 'submit';
     form.append(field, search);
     const body = element('div');
@@ -111,7 +137,7 @@
         stage.append(element('h3', 'page-divider', active.title));
       }
       body.append(stage);
-      if (active.title === '销售订单') { fields(stage, active.columns, values); return; }
+      if (active.title === '销售订单') { fields(stage, active.columns, fieldValues(record, '销售订单')); return; }
       const table = matches.get(active.title);
       const columns = table?.columns || active.columns || [];
       const data = table?.rows || [];
@@ -136,12 +162,12 @@
           const idx = columns.indexOf(active.filters[0]);
           const filtered = code ? data.filter(r => text(Array.isArray(r) ? r[idx] : r[active.filters[0]]) === code) : data;
           tableHost.replaceChildren();
-          grid(tableHost, columns, filtered, empty);
+          grid(tableHost, columns, filtered, empty, table?.rowViews);
         };
         stage.append(child);
       }
       if (!columns.length) { stage.append(element('p', 'trace-empty', record ? '该分区尚无已收录明细' : empty)); return; }
-      grid(tableHost, columns, data, empty);
+      grid(tableHost, columns, data, empty, table?.rowViews);
       stage.append(tableHost);
     }
     draw();

@@ -9,3 +9,5 @@ snapshot*.json
 snapshot*.js
 国内MES-*
 __pycache__/
+private-data/
+mes-private/

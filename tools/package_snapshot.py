@@ -3,6 +3,7 @@
 import argparse
 import copy
 import csv
+import hashlib
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -115,6 +116,47 @@ def json_for_script(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
+def add_arco_captures(src, catalog, by_path):
+    """Verify live collector fragments before adding them to a private package."""
+    def digest(obj):
+        encoded = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    for manifest_file in sorted(src.rglob("manifest.json")):
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
+        if manifest.get("format") != "mes-arco-pages-v1":
+            continue
+        identity = manifest["identity"]
+        title = identity["title"].split(" - ")[-1].strip()
+        paths = [path for path, schema in catalog.items() if schema["title"] == title]
+        if len(paths) != 1:
+            raise ValueError(f"无法从浏览器标题确定唯一正式菜单：{title}")
+        key = paths[0]
+        group, title = key.split("/", 1)
+        rows, stamp, totals = [], None, []
+        for expected, part in enumerate(sorted(manifest_file.parent.glob("page-*.json")), 1):
+            data = json.loads(part.read_text(encoding="utf-8-sig"))
+            if (part.name != f"page-{expected:08d}.json" or data["number"] != expected
+                    or digest(identity) != data["identityDigest"] or digest(data["rows"]) != data["rowsDigest"]):
+                raise ValueError(f"分页或摘要校验失败：{part.name}")
+            rows.extend(data["rows"])
+            if len(rows) != data["cumulativeRows"]:
+                raise ValueError(f"分页累计行数不符：{part.name}")
+            totals.append(data["total"])
+            stamp = data["capturedAt"]
+        if not totals:
+            continue
+        if len(rows) != manifest["rowsSaved"] or len(totals) != manifest["pagesSaved"]:
+            raise ValueError(f"请先恢复采集或核对清单：{manifest_file.name}")
+        total = totals[-1]
+        complete = bool(manifest.get("sourceComplete") and len(set(totals)) == 1 and total == len(rows))
+        page = {"title": title, "group": group, "capturedAt": stamp, "source": "MES 页面只读分页",
+                "total": total, "complete": complete, "queryDescription": identity["query"],
+                "tables": [{"title": title, "columns": identity["columns"], "rows": rows}],
+                "notes": f"已读取 {len(totals)} 页。首次显示 {totals[0]} 条，末次显示 {total} 条。"}
+        by_path.setdefault(key, []).append(scrub(page))
+
+
 def build(src, out):
     if out.resolve().is_relative_to(ROOT):
         raise ValueError("含业务数据的文件须输出至代码仓库之外")
@@ -130,6 +172,7 @@ def build(src, out):
             if not isinstance(p, dict):
                 raise ValueError(f"{f.name}: invalid page {name}")
             by_path.setdefault(name, []).append(scrub(p))
+    add_arco_captures(src, catalog, by_path)
     if not by_path:
         raise ValueError("输入目录中没有已采集的页面")
     pages = {key: combine(parts) for key, parts in by_path.items()}

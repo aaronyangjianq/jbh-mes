@@ -9,7 +9,7 @@
 ```shell
 python -m pip install playwright
 python -m playwright install chromium
-python tools/capture_arco.py --out "./private-data/test-2026" --query "测试数据，操作时间 2026-01-01 至 2026-12-11" --max-pages 10 --delay 2
+python tools/capture_arco.py --out "../mes-private/test-2026" --query "测试数据，操作时间 2026-01-01 至 2026-12-11" --max-pages 10 --delay 2
 ```
 
 首次从第 1 页开始。建议先把每页条数调到合适值，并用 `--max-pages 1` 核对首批数据。按终端提示选择标签页，检查标题、筛选说明、当前页、每页条数和总数，然后输入 `START`。查询描述由操作人填写，日期条件应先在页面上实际选好。SN 管理当前所见的筛选只有生产批次号、产品名称、SN码和数字码，单凭描述里写“2026”不会按年过滤。采集进行时请让列表保持原样。
@@ -22,7 +22,7 @@ python tools/capture_arco.py --out "./private-data/test-2026" --query "测试数
 - `manifest.json` 保存页面、业务筛选说明、可识别的表单筛选值、页容量、首次和末次总数、累计页数与行数。查看 `rowsSaved` 可知已有多少行。业务数据和清单应仅留在授权的本地位置。
 - 续采时使用相同的目录、查询描述、筛选值和每页条数，手动定位至**最后一个已保存分页**，再按终端提示确认。工具会将该页的内容摘要与本机文件核对，通过后才点下一页。若该页已经变化，换用新目录重新采集。机器异常断电后若留下 `.capture.lock`，请先确认原进程已退出，再手动移除该文件。
 - `sourceComplete` 为真需要完整经历从第 1 页到禁用“下一页”的末页、已存行数与页面总数相同，且各次采集观测到的总数一致。这表示该筛选下的分页已遍历。在线业务可能在分页时更新，即使总数不变也可能发生记录替换或排序位移。这种采集结果无法证明是某一时刻的事务级快照。
-- 各分片是可逐页校验的原始 JSON。离线原型已使用的页面快照有自己的数据结构。合并时用清单的列名和对应分片行构造 `tables[].columns`、`tables[].rows`，保留 `firstTotal`、`lastTotal`、`rowsSaved`、`sourceComplete` 以及筛选范围。仅打开首个分片无法代表完整结果。
+- 在仓库根目录运行 `python tools/package_snapshot.py --input "../mes-private" --output "../mes-offline"`。打包工具会识别各列表的 `manifest.json`，逐页核验摘要、行数和连续页号，再形成原型可以直接载入的快照。
 
 ## 支持范围
 
